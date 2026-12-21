@@ -88,7 +88,16 @@
     function addMessage(role, text, sources) {
       const box = document.createElement("div");
       box.className = "msg " + role;
-      box.textContent = text;
+      // Render **bold** from the model as <strong>; everything else stays plain text (no innerHTML).
+      text.split(/\*\*(.+?)\*\*/g).forEach((part, i) => {
+        if (i % 2 === 1) {
+          const strong = document.createElement("strong");
+          strong.textContent = part;
+          box.appendChild(strong);
+        } else {
+          box.appendChild(document.createTextNode(part));
+        }
+      });
       if (sources && sources.length) {
         const list = document.createElement("ul");
         list.className = "sources";
