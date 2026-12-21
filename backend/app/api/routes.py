@@ -1,23 +1,32 @@
+import logging
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from langchain_core.messages import HumanMessage
 
+from app.api.deps import enforce_rate_limit, require_api_key
 from app.api.schemas import ChatRequest, ChatResponse, UploadResponse
 from app.config import get_settings
 from app.ingestion.loaders import SUPPORTED_EXTENSIONS
 from app.ingestion.service import ingest_file
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+protected = [Depends(require_api_key), Depends(enforce_rate_limit)]
 
 
 @router.get("/health")
-def health():
+def health(request: Request):
+    try:
+        request.app.state.retriever.vector_store.get(limit=1)
+    except Exception:
+        logger.exception("Health check failed")
+        raise HTTPException(status_code=503, detail="Service unavailable")
     return {"status": "ok", "service": "cloudpilot-rag"}
 
 
-@router.post("/documents/upload", response_model=UploadResponse)
+@router.post("/documents/upload", response_model=UploadResponse, dependencies=protected)
 def upload_document(request: Request, file: UploadFile = File(...)):
     settings = get_settings()
     original_name = Path(file.filename or "upload").name
@@ -46,9 +55,10 @@ def upload_document(request: Request, file: UploadFile = File(...)):
     try:
         count = ingest_file(saved_path, source_name=original_name)
         request.app.state.retriever.refresh()
-    except Exception as exc:
+    except Exception:
+        logger.exception("Document ingest failed")
         saved_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail=f"Could not ingest document: {exc}")
+        raise HTTPException(status_code=400, detail="Could not ingest document")
 
     return UploadResponse(
         filename=original_name,
@@ -57,7 +67,7 @@ def upload_document(request: Request, file: UploadFile = File(...)):
     )
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post("/chat", response_model=ChatResponse, dependencies=protected)
 def chat(payload: ChatRequest, request: Request):
     graph = request.app.state.graph
 
@@ -66,8 +76,9 @@ def chat(payload: ChatRequest, request: Request):
             {"messages": [HumanMessage(content=payload.question)]},
             config={"configurable": {"thread_id": payload.session_id}},
         )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Chat failed: {exc}")
+    except Exception:
+        logger.exception("Chat failed")
+        raise HTTPException(status_code=500, detail="Chat failed")
 
     answer_message = result["messages"][-1]
     answer = answer_message.content

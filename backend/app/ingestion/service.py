@@ -21,6 +21,13 @@ def ingest_file(path: Path, source_name: str | None = None) -> int:
         chunk.metadata["chunk_id"] = chunk_id
         ids.append(chunk_id)
 
-    # Deterministic IDs make repeated ingestion of the same source idempotent.
-    get_vector_store().add_documents(documents=chunks, ids=ids)
-    return len(chunks)
+    store = get_vector_store()
+    existing = set(store.get(ids=ids).get("ids") or [])
+    new_chunks = [chunk for chunk, chunk_id in zip(chunks, ids) if chunk_id not in existing]
+    new_ids = [chunk_id for chunk_id in ids if chunk_id not in existing]
+
+    if not new_chunks:
+        return 0
+
+    store.add_documents(documents=new_chunks, ids=new_ids)
+    return len(new_chunks)

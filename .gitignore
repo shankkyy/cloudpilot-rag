@@ -1,4 +1,5 @@
 .venv/
+venv/
 __pycache__/
 .pytest_cache/
 .env
@@ -6,3 +7,21 @@ storage/
 data/documents/uploads/
 *.pyc
 .DS_Store
+
+.env
+.env.example
+.gitignore
+.dockerignore
+.env.*
+!.env.example
+*.md
+__pycache__/
+*.pyc
+
+chroma_db/
+.venv/
+venv/
+docker-compose.yml
+requirements.txt
+backend/storage/
+backend/data/documents/uploads/

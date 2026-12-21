@@ -13,8 +13,9 @@
     section { background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
     label { display: block; font-weight: 600; margin-bottom: 8px; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; }
-    input[type="file"], textarea { flex: 1; min-width: 180px; }
-    textarea { width: 100%; min-height: 72px; resize: vertical; padding: 8px; box-sizing: border-box; }
+    input[type="file"], input[type="password"], textarea { flex: 1; min-width: 180px; }
+    input[type="password"], textarea { width: 100%; padding: 8px; box-sizing: border-box; }
+    textarea { min-height: 72px; resize: vertical; }
     button { background: #1d4ed8; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: wait; }
     #status { min-height: 1.2em; color: #57534e; }
@@ -30,6 +31,15 @@
   <main>
     <h1>CloudPilot</h1>
     <p class="lead">Ask questions about the indexed AWS documents.</p>
+
+    <section>
+      <label for="api-key">App API key</label>
+      <div class="row">
+        <input id="api-key" type="password" autocomplete="off" placeholder="Paste APP_API_KEY from .env">
+        <button id="save-key" type="button">Save key</button>
+      </div>
+      <p class="lead" style="margin: 8px 0 0;">Local Docker fills this in. Otherwise paste APP_API_KEY, not the Gemini key.</p>
+    </section>
 
     <section>
       <label for="file">Upload a PDF, TXT, or Markdown file</label>
@@ -51,16 +61,28 @@
     </section>
     <p id="status"></p>
   </main>
+  <script src="config.js"></script>
   <script>
+    const apiBase = window.CLOUDPILOT_API || "http://127.0.0.1:8000";
     const sessionId = crypto.randomUUID();
     const log = document.getElementById("log");
     const status = document.getElementById("status");
     const send = document.getElementById("send");
     const upload = document.getElementById("upload");
+    const apiKeyInput = document.getElementById("api-key");
+    const injectedKey = window.CLOUDPILOT_APP_API_KEY || "";
+    apiKeyInput.value = injectedKey || sessionStorage.getItem("cloudpilot_api_key") || "";
+    if (injectedKey) sessionStorage.setItem("cloudpilot_api_key", injectedKey);
 
     function setStatus(text, isError) {
       status.textContent = text;
       status.className = isError ? "error" : "";
+    }
+
+    function apiKey() {
+      const key = apiKeyInput.value.trim();
+      if (!key) throw new Error("Save an API key first.");
+      return key;
     }
 
     function addMessage(role, text, sources) {
@@ -91,6 +113,11 @@
       }
     }
 
+    document.getElementById("save-key").addEventListener("click", () => {
+      sessionStorage.setItem("cloudpilot_api_key", apiKeyInput.value.trim());
+      setStatus("App API key saved for this tab.");
+    });
+
     document.getElementById("chat").addEventListener("submit", async (event) => {
       event.preventDefault();
       const question = document.getElementById("question").value.trim();
@@ -100,12 +127,16 @@
       send.disabled = true;
       setStatus("Thinking…");
       try {
-        const response = await fetch("/chat", {
+        const response = await fetch(`${apiBase}/chat`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-API-Key": apiKey(),
+          },
           body: JSON.stringify({ session_id: sessionId, question }),
         });
-        if (!response.ok) throw new Error(await readError(response));
+        if (response.status === 401) sessionStorage.removeItem("cloudpilot_api_key");
+        if (!response.ok) throw new Error(response.status === 401 ? "Wrong app API key. Paste APP_API_KEY from .env." : await readError(response));
         const data = await response.json();
         addMessage("bot", data.answer, data.sources);
         setStatus("");
@@ -127,8 +158,13 @@
       upload.disabled = true;
       setStatus("Uploading…");
       try {
-        const response = await fetch("/documents/upload", { method: "POST", body });
-        if (!response.ok) throw new Error(await readError(response));
+        const response = await fetch(`${apiBase}/documents/upload`, {
+          method: "POST",
+          headers: { "X-API-Key": apiKey() },
+          body,
+        });
+        if (response.status === 401) sessionStorage.removeItem("cloudpilot_api_key");
+        if (!response.ok) throw new Error(response.status === 401 ? "Wrong app API key. Paste APP_API_KEY from .env." : await readError(response));
         const data = await response.json();
         setStatus(`${data.filename}: ${data.chunks_indexed} chunks indexed.`);
       } catch (error) {

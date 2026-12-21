@@ -1,4 +1,3 @@
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes import make_generate_node, make_retrieve_node
@@ -6,7 +5,7 @@ from app.graph.state import RAGState
 from app.retrieval.hybrid import HybridRetriever
 
 
-def build_graph(retriever: HybridRetriever):
+def build_graph(retriever: HybridRetriever, checkpointer):
     builder = StateGraph(RAGState)
 
     builder.add_node("retrieve", make_retrieve_node(retriever))
@@ -16,8 +15,4 @@ def build_graph(retriever: HybridRetriever):
     builder.add_edge("retrieve", "generate")
     builder.add_edge("generate", END)
 
-    # MVP only: in-memory thread history. Replace with PostgresSaver for production.
-    checkpointer = InMemorySaver()
-    graph = builder.compile(checkpointer=checkpointer)
-
-    return graph, checkpointer
+    return builder.compile(checkpointer=checkpointer)

@@ -1,43 +1,57 @@
-# CloudPilot RAG MVP
+# CloudPilot RAG
 
-A modular AWS knowledge assistant built with FastAPI, LangGraph, ChromaDB, Google Gemini, and hybrid retrieval (vector similarity + BM25).
+AWS knowledge assistant with a FastAPI backend and a separate static frontend.
 
 ## Requirements
 - Python 3.11+
 - A Google Gemini API key
+- Optional: Docker, for the production-style stack with Postgres
 
 ## Setup
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+python -m venv venv
+source venv/bin/activate
+pip install -r backend/requirements.txt
 cp .env.example .env
 ```
 
-Add your Gemini API key to `.env` as `GOOGLE_API_KEY`.
+Set `GOOGLE_API_KEY` and `APP_API_KEY` in `.env`. Keep `.env` out of git. On a host, set the same values as environment variables.
 
-## Add preloaded knowledge
-Put PDF, TXT, or Markdown files under `data/documents/` (subfolders are supported). The app indexes them on startup.
+## Run locally
 
-## Run
+Backend:
 
 ```bash
-uvicorn app.main:app --reload
+cd backend
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000/ for the chat UI, or http://127.0.0.1:8000/docs for the API.
+Frontend, in another terminal:
+
+```bash
+python -m http.server 5173 --directory frontend
+```
+
+Open http://127.0.0.1:5173 and paste `APP_API_KEY`.
+
+## Production
+
+```bash
+docker compose up --build
+```
+
+This starts Postgres, one backend replica with persistent Chroma and document volumes, and the frontend on port 5173. Use one backend replica: Chroma is local disk, not a shared cluster.
+
+Put TLS in front of the stack with your host or reverse proxy.
 
 ## API
-- `GET /health`
-- `POST /documents/upload` (multipart field: `file`)
-- `POST /chat` (JSON: `{"session_id":"demo-session","question":"How can I reduce EC2 costs?"}`)
+- `GET /health` (public)
+- `POST /documents/upload` (header `X-API-Key`, multipart field `file`)
+- `POST /chat` (header `X-API-Key`, JSON: `{"session_id":"demo-session","question":"How can I reduce EC2 costs?"}`)
 
-Use the same `session_id` to continue a conversation. Use a different ID for a separate conversation.
-
-## Important MVP limitations
-- LangGraph uses `InMemorySaver`: conversation history is lost when the process restarts and is not shared across multiple workers. Replace it with a PostgreSQL checkpointer before production deployment.
-- ChromaDB is persistent on local disk. Back up its directory and do not share a single local persistence directory across multiple application replicas.
-- BM25 is rebuilt from the Chroma collection on startup and after ingestion. This is intentionally simple; for larger corpora, move to a durable lexical index.
-- The MVP has no authentication or tenant isolation. Do not expose it publicly or upload confidential customer data until those controls are implemented.
-- AWS pricing and cost figures are not part of this MVP. It answers from the documents you provide.
+## Notes
+- If `DATABASE_URL` is set, chat history is stored in Postgres. Otherwise it stays in memory.
+- Startup indexes only chunks that are not already in Chroma.
+- Chat and upload are rate limited per client IP.
+- Client errors do not include internal exception text.
