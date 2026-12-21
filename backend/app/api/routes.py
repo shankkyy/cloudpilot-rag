@@ -57,10 +57,10 @@ def upload_document(request: Request, file: UploadFile = File(...)):
     try:
         count = ingest_file(saved_path, source_name=original_name)
         request.app.state.retriever.refresh()
-    except Exception:
+    except Exception as exc:
         logger.exception("Document ingest failed")
         saved_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail="Could not ingest document")
+        raise HTTPException(status_code=400, detail=f"Could not ingest document: {exc}")
 
     return UploadResponse(
         filename=original_name,
