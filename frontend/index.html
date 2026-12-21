@@ -85,9 +85,8 @@
       return key;
     }
 
-    function addMessage(role, text, sources) {
-      const box = document.createElement("div");
-      box.className = "msg " + role;
+    function renderMessageContent(box, text, sources) {
+      box.textContent = "";
       // Render **bold** from the model as <strong>; everything else stays plain text (no innerHTML).
       text.split(/\*\*(.+?)\*\*/g).forEach((part, i) => {
         if (i % 2 === 1) {
@@ -110,7 +109,14 @@
         }
         box.appendChild(list);
       }
+    }
+
+    function addMessage(role, text, sources) {
+      const box = document.createElement("div");
+      box.className = "msg " + role;
+      renderMessageContent(box, text, sources);
       log.appendChild(box);
+      return box;
     }
 
     async function readError(response) {
@@ -135,8 +141,11 @@
       document.getElementById("question").value = "";
       send.disabled = true;
       setStatus("Thinking…");
+      let box = null;
+      let fullText = "";
+      let sources = [];
       try {
-        const response = await fetch(`${apiBase}/chat`, {
+        const response = await fetch(`${apiBase}/chat/stream`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -146,10 +155,40 @@
         });
         if (response.status === 401) sessionStorage.removeItem("cloudpilot_api_key");
         if (!response.ok) throw new Error(response.status === 401 ? "Wrong app API key. Paste APP_API_KEY from .env." : await readError(response));
-        const data = await response.json();
-        addMessage("bot", data.answer, data.sources);
+
+        box = addMessage("bot", "");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop();
+
+          for (const frame of frames) {
+            const eventMatch = frame.match(/^event:\s*(.+)$/m);
+            const dataMatch = frame.match(/^data:\s*(.+)$/m);
+            if (!eventMatch || !dataMatch) continue;
+
+            const event = eventMatch[1];
+            const data = JSON.parse(dataMatch[1]);
+            if (event === "token") {
+              fullText += data.text;
+              box.textContent = fullText;
+            } else if (event === "sources") {
+              sources = data;
+            } else if (event === "error") {
+              throw new Error(data.detail || "Chat failed");
+            }
+          }
+        }
+        renderMessageContent(box, fullText, sources);
         setStatus("");
       } catch (error) {
+        if (box && !fullText) box.remove();
         setStatus(error.message, true);
       } finally {
         send.disabled = false;

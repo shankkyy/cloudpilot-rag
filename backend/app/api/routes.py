@@ -1,8 +1,10 @@
+import json
 import logging
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from langchain_core.messages import HumanMessage
 
 from app.api.deps import enforce_rate_limit, require_api_key
@@ -89,4 +91,34 @@ def chat(payload: ChatRequest, request: Request):
         session_id=payload.session_id,
         answer=answer,
         sources=result.get("sources", []),
+    )
+
+
+@router.post("/chat/stream", dependencies=protected)
+def chat_stream(payload: ChatRequest, request: Request):
+    graph = request.app.state.graph
+
+    def event_stream():
+        try:
+            for mode, data in graph.stream(
+                {"messages": [HumanMessage(content=payload.question)]},
+                config={"configurable": {"thread_id": payload.session_id}},
+                stream_mode=["messages", "updates"],
+            ):
+                if mode == "updates" and "retrieve" in data:
+                    sources = data["retrieve"].get("sources", [])
+                    yield f"event: sources\ndata: {json.dumps(sources)}\n\n"
+                elif mode == "messages":
+                    chunk, meta = data
+                    if meta.get("langgraph_node") == "generate" and chunk.text:
+                        yield f"event: token\ndata: {json.dumps({'text': chunk.text})}\n\n"
+            yield "event: done\ndata: {}\n\n"
+        except Exception:
+            logger.exception("Chat stream failed")
+            yield f"event: error\ndata: {json.dumps({'detail': 'Chat failed'})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
