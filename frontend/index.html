@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudPilot</title>
+  <style>
+    :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; background: #f4f1ea; color: #1c1917; }
+    main { max-width: 760px; margin: 0 auto; padding: 24px 16px 40px; }
+    h1 { margin: 0 0 4px; font-size: 1.5rem; }
+    p.lead { margin: 0 0 20px; color: #57534e; }
+    section { background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-weight: 600; margin-bottom: 8px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    input[type="file"], textarea { flex: 1; min-width: 180px; }
+    textarea { width: 100%; min-height: 72px; resize: vertical; padding: 8px; box-sizing: border-box; }
+    button { background: #1d4ed8; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    #status { min-height: 1.2em; color: #57534e; }
+    #log { display: flex; flex-direction: column; gap: 12px; }
+    .msg { padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; }
+    .user { background: #dbeafe; align-self: flex-end; max-width: 90%; }
+    .bot { background: #f5f5f4; }
+    .sources { margin: 8px 0 0; padding-left: 18px; color: #44403c; font-size: 0.9rem; }
+    .error { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>CloudPilot</h1>
+    <p class="lead">Ask questions about the indexed AWS documents.</p>
+
+    <section>
+      <label for="file">Upload a PDF, TXT, or Markdown file</label>
+      <div class="row">
+        <input id="file" type="file" accept=".pdf,.txt,.md,.markdown">
+        <button id="upload" type="button">Upload</button>
+      </div>
+    </section>
+
+    <section>
+      <div id="log" aria-live="polite"></div>
+      <form id="chat">
+        <label for="question">Question</label>
+        <textarea id="question" maxlength="8000" required placeholder="How can I reduce EC2 costs?"></textarea>
+        <div class="row" style="margin-top: 8px;">
+          <button id="send" type="submit">Ask</button>
+        </div>
+      </form>
+    </section>
+    <p id="status"></p>
+  </main>
+  <script>
+    const sessionId = crypto.randomUUID();
+    const log = document.getElementById("log");
+    const status = document.getElementById("status");
+    const send = document.getElementById("send");
+    const upload = document.getElementById("upload");
+
+    function setStatus(text, isError) {
+      status.textContent = text;
+      status.className = isError ? "error" : "";
+    }
+
+    function addMessage(role, text, sources) {
+      const box = document.createElement("div");
+      box.className = "msg " + role;
+      box.textContent = text;
+      if (sources && sources.length) {
+        const list = document.createElement("ul");
+        list.className = "sources";
+        for (const source of sources) {
+          const item = document.createElement("li");
+          item.textContent = source.page
+            ? `${source.label}: ${source.source}, page ${source.page}`
+            : `${source.label}: ${source.source}`;
+          list.appendChild(item);
+        }
+        box.appendChild(list);
+      }
+      log.appendChild(box);
+    }
+
+    async function readError(response) {
+      try {
+        const body = await response.json();
+        return typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      } catch {
+        return response.statusText;
+      }
+    }
+
+    document.getElementById("chat").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const question = document.getElementById("question").value.trim();
+      if (!question) return;
+      addMessage("user", question);
+      document.getElementById("question").value = "";
+      send.disabled = true;
+      setStatus("Thinking…");
+      try {
+        const response = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: sessionId, question }),
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        const data = await response.json();
+        addMessage("bot", data.answer, data.sources);
+        setStatus("");
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        send.disabled = false;
+      }
+    });
+
+    upload.addEventListener("click", async () => {
+      const file = document.getElementById("file").files[0];
+      if (!file) {
+        setStatus("Choose a file first.", true);
+        return;
+      }
+      const body = new FormData();
+      body.append("file", file);
+      upload.disabled = true;
+      setStatus("Uploading…");
+      try {
+        const response = await fetch("/documents/upload", { method: "POST", body });
+        if (!response.ok) throw new Error(await readError(response));
+        const data = await response.json();
+        setStatus(`${data.filename}: ${data.chunks_indexed} chunks indexed.`);
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        upload.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
